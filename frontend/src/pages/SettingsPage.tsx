@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, Share2, Plus, Trash2, CheckCircle2 } from 'lucide-react';
+import { Copy, Share2, Plus, Trash2, CheckCircle2, Save } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 
 export const SettingsPage: React.FC<{
@@ -13,6 +13,9 @@ export const SettingsPage: React.FC<{
   const [referralLink, setReferralLink] = useState('');
   const [frontDeskLink, setFrontDeskLink] = useState('');
   const [brandingEnabled, setBrandingEnabled] = useState(true);
+  const [customFooter, setCustomFooter] = useState('');
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [privacyHideHandle, setPrivacyHideHandle] = useState(false);
   const [referralsCount, setReferralsCount] = useState(0);
 
   const load = () => {
@@ -26,14 +29,24 @@ export const SettingsPage: React.FC<{
     apiRequest<{
       referralLink: string;
       frontDeskLink: string;
-      business: { branding_enabled: boolean };
+      business: { branding_enabled: boolean; custom_brand_footer: string };
       referrals: unknown[];
     }>('/api/referrals')
       .then((d) => {
         setReferralLink(d.referralLink);
         setFrontDeskLink(d.frontDeskLink);
         setBrandingEnabled(d.business?.branding_enabled ?? true);
+        setCustomFooter(d.business?.custom_brand_footer ?? '');
         setReferralsCount(d.referrals.length);
+      })
+      .catch(() => {});
+
+    apiRequest<{ business: { notifications_enabled?: boolean; privacy_hide_customer_handle?: boolean } }>('/api/auth/me')
+      .then((d) => {
+        if (d.business) {
+          setNotificationsEnabled(d.business.notifications_enabled !== false);
+          setPrivacyHideHandle(Boolean(d.business.privacy_hide_customer_handle));
+        }
       })
       .catch(() => {});
   };
@@ -62,24 +75,28 @@ export const SettingsPage: React.FC<{
     load();
   };
 
-  const toggleBranding = async (val: boolean) => {
-    setBrandingEnabled(val);
+  const saveSettings = async () => {
     await apiRequest('/api/settings', {
       method: 'PATCH',
-      body: JSON.stringify({ brandingEnabled: val }),
+      body: JSON.stringify({
+        brandingEnabled,
+        customBrandFooter: customFooter,
+        notificationsEnabled,
+        privacyHideCustomerHandle: privacyHideHandle,
+      }),
     });
-    notify('Branding setting updated', 'success');
+    notify('Settings saved!', 'success');
   };
 
   return (
     <div className="stack">
-      <h2 style={{ margin: 0, fontSize: 22 }}>Channels, Growth & Settings</h2>
+      <h2 className="page-title">Channels, Growth & Settings</h2>
 
       <div className="grid-2">
         <form onSubmit={connectChat} className="card stack">
-          <h3 style={{ margin: 0, fontSize: 16 }}>Connect Telegram Channel or Group</h3>
+          <h3 className="section-title">Connect Telegram Channel or Group</h3>
           <p className="muted" style={{ margin: 0 }}>
-            1. Add your Frontdesk bot as an Administrator in your channel or group.
+            1. Add <strong>@frontdeskerbot</strong> as an Administrator in your channel or group.
             <br />
             2. Enter the @username or numeric chat ID below to verify permissions.
           </p>
@@ -95,16 +112,16 @@ export const SettingsPage: React.FC<{
             onChange={(e) => setChatIdentifier(e.target.value)}
           />
           <button className="btn btn-primary" type="submit">
-            <Plus size={15} /> Verify & Connect
+            <Plus size={14} /> Verify & Connect
           </button>
         </form>
 
         <div className="card stack">
-          <h3 style={{ margin: 0, fontSize: 16 }}>
-            <Share2 size={16} /> Growth & Referral Engine
+          <h3 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Share2 size={15} color="var(--primary)" /> Growth & Referral Engine
           </h3>
           <div>
-            <label className="label">Your Shareable Front Desk Link</label>
+            <label className="label">Shareable Front Desk Link</label>
             <div style={{ display: 'flex', gap: 6 }}>
               <input className="input" readOnly value={frontDeskLink} />
               <button
@@ -133,34 +150,53 @@ export const SettingsPage: React.FC<{
               </button>
             </div>
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5 }}>
-            <input
-              type="checkbox"
-              checked={brandingEnabled}
-              onChange={(e) => toggleBranding(e.target.checked)}
-            />
-            Show "Create your own AI Front Desk" footer
-          </label>
         </div>
       </div>
 
       <div className="card stack">
-        <h3 style={{ margin: 0, fontSize: 16 }}>Connected Channels ({channels.length}) & Groups ({groups.length})</h3>
-        {[...channels.map((c) => ({ ...c, kind: 'channel' as const })), ...groups.map((g) => ({ ...g, kind: 'group' as const }))].map(
-          (item) => (
-            <div key={item.id} className="row-between" style={{ padding: 10, background: 'var(--surface-2)', borderRadius: 10 }}>
-              <div>
-                <strong>{item.title}</strong> <span className="badge badge-primary">{item.kind}</span>{' '}
-                {item.bot_is_admin && (
-                  <span className="badge badge-success">
-                    <CheckCircle2 size={12} /> Admin Verified
-                  </span>
-                )}
+        <h3 className="section-title">Branding, Notifications & Privacy</h3>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+          <input type="checkbox" checked={brandingEnabled} onChange={(e) => setBrandingEnabled(e.target.checked)} />
+          Show "Create your own AI Front Desk → @frontdeskerbot" attribution footer
+        </label>
+        <div>
+          <label className="label">Custom Brand Footer (Optional)</label>
+          <input className="input" placeholder="e.g. Powered by Acme Mentorship" value={customFooter} onChange={(e) => setCustomFooter(e.target.value)} />
+        </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+          <input type="checkbox" checked={notificationsEnabled} onChange={(e) => setNotificationsEnabled(e.target.checked)} />
+          Send Telegram notifications on lead escalations & payments
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+          <input type="checkbox" checked={privacyHideHandle} onChange={(e) => setPrivacyHideHandle(e.target.checked)} />
+          Privacy mode: mask customer @usernames in exports
+        </label>
+        <button className="btn btn-primary" style={{ alignSelf: 'flex-start' }} onClick={saveSettings}>
+          <Save size={14} /> Save Preferences
+        </button>
+      </div>
+
+      <div className="card stack">
+        <h3 className="section-title tabular">Connected Channels ({channels.length}) & Groups ({groups.length})</h3>
+        {channels.length === 0 && groups.length === 0 ? (
+          <p className="muted">No channels or groups connected yet.</p>
+        ) : (
+          [...channels.map((c) => ({ ...c, kind: 'channel' as const })), ...groups.map((g) => ({ ...g, kind: 'group' as const }))].map(
+            (item) => (
+              <div key={item.id} className="subcard row-between">
+                <div>
+                  <strong>{item.title}</strong> <span className="badge badge-primary">{item.kind}</span>{' '}
+                  {item.bot_is_admin && (
+                    <span className="badge badge-success">
+                      <CheckCircle2 size={12} /> Admin Verified
+                    </span>
+                  )}
+                </div>
+                <button className="btn btn-danger" onClick={() => removeChat(item.kind, item.id)}>
+                  <Trash2 size={13} />
+                </button>
               </div>
-              <button className="btn btn-danger" onClick={() => removeChat(item.kind, item.id)}>
-                <Trash2 size={14} />
-              </button>
-            </div>
+            )
           )
         )}
       </div>

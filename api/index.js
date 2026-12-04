@@ -65700,6 +65700,18 @@ function validateTelegramInitData(initDataRaw, botToken, maxAgeSeconds = 86400) 
     return null;
   }
 }
+function validateTelegramWidgetAuth(data, botToken, maxAgeSeconds = 86400) {
+  if (!data || !data.hash || !data.id || !botToken) return false;
+  const nowSec = Math.floor(Date.now() / 1e3);
+  if (!data.auth_date || nowSec - data.auth_date > maxAgeSeconds) return false;
+  const entries = Object.entries(data).filter(([k, v]) => k !== "hash" && v !== void 0 && v !== null && v !== "").sort(([a], [b]) => a.localeCompare(b));
+  const dataCheckString = entries.map(([k, v]) => `${k}=${v}`).join("\n");
+  const secretKey = import_node_crypto.default.createHash("sha256").update(botToken).digest();
+  const calculatedHash = import_node_crypto.default.createHmac("sha256", secretKey).update(dataCheckString).digest("hex");
+  const hashBuf = Buffer.from(data.hash, "hex");
+  const calcBuf = Buffer.from(calculatedHash, "hex");
+  return hashBuf.length === calcBuf.length && import_node_crypto.default.timingSafeEqual(hashBuf, calcBuf);
+}
 function signSessionToken(payload) {
   return import_jsonwebtoken.default.sign(payload, env.JWT_SECRET, { expiresIn: "7d" });
 }
@@ -66742,7 +66754,23 @@ async function refundStarsPayment(paymentId) {
 }
 
 // backend/src/services/telegramBot.ts
-var customerActiveBusiness = /* @__PURE__ */ new Map();
+async function setCustomerActiveBusiness(customerTelegramId, businessId) {
+  await query(
+    `INSERT INTO customer_sessions (customer_telegram_id, business_id, updated_at)
+     VALUES ($1, $2, NOW())
+     ON CONFLICT (customer_telegram_id) DO UPDATE SET
+       business_id = EXCLUDED.business_id,
+       updated_at = NOW()`,
+    [customerTelegramId, businessId]
+  );
+}
+async function getCustomerActiveBusiness(customerTelegramId) {
+  const res = await query(
+    `SELECT business_id FROM customer_sessions WHERE customer_telegram_id = $1`,
+    [customerTelegramId]
+  );
+  return res.rows[0]?.business_id ?? null;
+}
 async function sendMsg(chatId, text, extra = {}) {
   if (!env.TELEGRAM_BOT_TOKEN) return;
   await callTelegramApi("sendMessage", {
@@ -66831,6 +66859,45 @@ https://t.me/${env.TELEGRAM_BOT_USERNAME}?start=biz_${b.slug}`
   if (msg.chat.type !== "private") return;
   if (text.startsWith("/start")) {
     const arg = text.split(/\s+/)[1] || "";
+    if (arg.startsWith("svc_")) {
+      const serviceId = arg.slice(4);
+      const svcRes = await query(
+        `SELECT s.id, s.business_id, b.name AS biz_name, s.name, s.description, s.price_stars
+         FROM services s JOIN businesses b ON b.id = s.business_id
+         WHERE s.id = $1 AND s.is_active = TRUE`,
+        [serviceId]
+      );
+      const svc = svcRes.rows[0];
+      if (!svc) {
+        await sendMsg(msg.chat.id, "Sorry, that service is no longer available.");
+        return;
+      }
+      await setCustomerActiveBusiness(from.id, svc.business_id);
+      const buttons = [];
+      if (svc.price_stars > 0) {
+        const inv = await createStarsOrderAndInvoiceLink({
+          businessId: svc.business_id,
+          buyerTelegramId: from.id,
+          orderType: "service",
+          itemId: svc.id,
+          title: svc.name,
+          description: svc.description || svc.name,
+          amountStars: svc.price_stars
+        });
+        buttons.push([{ text: `Pay ${svc.price_stars} Stars`, url: inv.invoiceLink }]);
+      }
+      await sendMsg(
+        msg.chat.id,
+        `*${svc.biz_name} \u2014 ${svc.name}*
+${svc.description || ""}
+
+Price: *${svc.price_stars} Stars*
+
+Reply with any question to chat with our AI receptionist!`,
+        buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {}
+      );
+      return;
+    }
     if (arg.startsWith("biz_")) {
       const slug = arg.slice(4);
       const bizRes = await query(`SELECT id, name, welcome_message, branding_enabled FROM businesses WHERE slug = $1`, [slug]);
@@ -66839,7 +66906,7 @@ https://t.me/${env.TELEGRAM_BOT_USERNAME}?start=biz_${b.slug}`
         await sendMsg(msg.chat.id, "Sorry, that creator front desk could not be found.");
         return;
       }
-      customerActiveBusiness.set(from.id, biz.id);
+      await setCustomerActiveBusiness(from.id, biz.id);
       const servicesRes = await query(
         `SELECT name, price_stars, price_usd_cents FROM services WHERE business_id = $1 AND is_active = TRUE LIMIT 5`,
         [biz.id]
@@ -67001,7 +67068,7 @@ Founding slots remaining: ${founding.remainingSlots}/100.`;
     await sendMsg(msg.chat.id, `Need help? Reach our support team at ${handle}.`);
     return;
   }
-  const activeBizId = customerActiveBusiness.get(from.id);
+  const activeBizId = await getCustomerActiveBusiness(from.id);
   if (activeBizId) {
     const result = await processCustomerInquiry({
       businessId: activeBizId,
@@ -67012,7 +67079,29 @@ Founding slots remaining: ${founding.remainingSlots}/100.`;
       source: "direct_bot"
     });
     if (result.reply) {
-      await sendMsg(msg.chat.id, result.reply);
+      const extra = {};
+      if (result.matchedServiceId) {
+        const svcRes = await query(
+          `SELECT id, name, description, price_stars FROM services WHERE id = $1 AND is_active = TRUE`,
+          [result.matchedServiceId]
+        );
+        const svc = svcRes.rows[0];
+        if (svc && svc.price_stars > 0) {
+          const inv = await createStarsOrderAndInvoiceLink({
+            businessId: activeBizId,
+            buyerTelegramId: from.id,
+            orderType: "service",
+            itemId: svc.id,
+            title: svc.name,
+            description: svc.description || svc.name,
+            amountStars: svc.price_stars
+          });
+          extra.reply_markup = {
+            inline_keyboard: [[{ text: `Book / Pay ${svc.price_stars} Stars (${svc.name})`, url: inv.invoiceLink }]]
+          };
+        }
+      }
+      await sendMsg(msg.chat.id, result.reply, extra);
     }
     return;
   }
@@ -67123,6 +67212,30 @@ async function authRoutes(app) {
       foundingProgram: founding,
       credits
     };
+  });
+  app.post("/api/auth/telegram-widget", async (request, reply) => {
+    const widgetData = request.body;
+    if (!validateTelegramWidgetAuth(widgetData, env.TELEGRAM_BOT_TOKEN)) {
+      return reply.code(401).send({ error: "Invalid or expired Telegram Login Widget payload" });
+    }
+    const ctx = await registerOrGetCreator({
+      telegramId: widgetData.id,
+      firstName: widgetData.first_name,
+      lastName: widgetData.last_name,
+      username: widgetData.username
+    });
+    const token = signSessionToken({
+      userId: ctx.userId,
+      creatorId: ctx.creatorId,
+      businessId: ctx.businessId,
+      telegramId: ctx.telegramId,
+      isAdmin: ctx.isAdmin
+    });
+    const [founding, credits] = await Promise.all([
+      getFoundingProgramStatus(),
+      getCreditSummary(ctx.creatorId)
+    ]);
+    return { token, creator: ctx, foundingProgram: founding, credits };
   });
   app.get("/api/auth/me", { preHandler: [requireAuth] }, async (request) => {
     const auth = request.auth;

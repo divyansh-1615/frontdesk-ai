@@ -61,8 +61,26 @@ export interface TelegramUpdate {
   };
 }
 
-// Track which business a customer is currently chatting with in private bot DM
-const customerActiveBusiness = new Map<number, string>();
+import { createStarsOrderAndInvoiceLink } from './payments.js';
+
+async function setCustomerActiveBusiness(customerTelegramId: number, businessId: string): Promise<void> {
+  await query(
+    `INSERT INTO customer_sessions (customer_telegram_id, business_id, updated_at)
+     VALUES ($1, $2, NOW())
+     ON CONFLICT (customer_telegram_id) DO UPDATE SET
+       business_id = EXCLUDED.business_id,
+       updated_at = NOW()`,
+    [customerTelegramId, businessId]
+  );
+}
+
+async function getCustomerActiveBusiness(customerTelegramId: number): Promise<string | null> {
+  const res = await query<{ business_id: string }>(
+    `SELECT business_id FROM customer_sessions WHERE customer_telegram_id = $1`,
+    [customerTelegramId]
+  );
+  return res.rows[0]?.business_id ?? null;
+}
 
 async function sendMsg(chatId: number, text: string, extra: Record<string, unknown> = {}) {
   if (!env.TELEGRAM_BOT_TOKEN) return;
@@ -164,6 +182,49 @@ export async function processTelegramUpdate(update: TelegramUpdate): Promise<voi
   if (text.startsWith('/start')) {
     const arg = text.split(/\s+/)[1] || '';
 
+    // Direct service deep-link: /start svc_<serviceId>
+    if (arg.startsWith('svc_')) {
+      const serviceId = arg.slice(4);
+      const svcRes = await query<{
+        id: string;
+        business_id: string;
+        biz_name: string;
+        name: string;
+        description: string;
+        price_stars: number;
+      }>(
+        `SELECT s.id, s.business_id, b.name AS biz_name, s.name, s.description, s.price_stars
+         FROM services s JOIN businesses b ON b.id = s.business_id
+         WHERE s.id = $1 AND s.is_active = TRUE`,
+        [serviceId]
+      );
+      const svc = svcRes.rows[0];
+      if (!svc) {
+        await sendMsg(msg.chat.id, 'Sorry, that service is no longer available.');
+        return;
+      }
+      await setCustomerActiveBusiness(from.id, svc.business_id);
+      const buttons: Array<Array<{ text: string; url?: string; callback_data?: string }>> = [];
+      if (svc.price_stars > 0) {
+        const inv = await createStarsOrderAndInvoiceLink({
+          businessId: svc.business_id,
+          buyerTelegramId: from.id,
+          orderType: 'service',
+          itemId: svc.id,
+          title: svc.name,
+          description: svc.description || svc.name,
+          amountStars: svc.price_stars,
+        });
+        buttons.push([{ text: `Pay ${svc.price_stars} Stars`, url: inv.invoiceLink }]);
+      }
+      await sendMsg(
+        msg.chat.id,
+        `*${svc.biz_name} — ${svc.name}*\n${svc.description || ''}\n\nPrice: *${svc.price_stars} Stars*\n\nReply with any question to chat with our AI receptionist!`,
+        buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {}
+      );
+      return;
+    }
+
     // Customer front desk deep-link: /start biz_<slug>
     if (arg.startsWith('biz_')) {
       const slug = arg.slice(4);
@@ -180,7 +241,7 @@ export async function processTelegramUpdate(update: TelegramUpdate): Promise<voi
         return;
       }
 
-      customerActiveBusiness.set(from.id, biz.id);
+      await setCustomerActiveBusiness(from.id, biz.id);
       const servicesRes = await query<{ name: string; price_stars: number; price_usd_cents: number }>(
         `SELECT name, price_stars, price_usd_cents FROM services WHERE business_id = $1 AND is_active = TRUE LIMIT 5`,
         [biz.id]
@@ -347,7 +408,7 @@ export async function processTelegramUpdate(update: TelegramUpdate): Promise<voi
   }
 
   // Non-command message: if user is in an active customer front-desk session, route to AI Lead Qualification Engine
-  const activeBizId = customerActiveBusiness.get(from.id);
+  const activeBizId = await getCustomerActiveBusiness(from.id);
   if (activeBizId) {
     const result = await processCustomerInquiry({
       businessId: activeBizId,
@@ -359,7 +420,29 @@ export async function processTelegramUpdate(update: TelegramUpdate): Promise<voi
     });
 
     if (result.reply) {
-      await sendMsg(msg.chat.id, result.reply);
+      const extra: Record<string, unknown> = {};
+      if (result.matchedServiceId) {
+        const svcRes = await query<{ id: string; name: string; description: string; price_stars: number }>(
+          `SELECT id, name, description, price_stars FROM services WHERE id = $1 AND is_active = TRUE`,
+          [result.matchedServiceId]
+        );
+        const svc = svcRes.rows[0];
+        if (svc && svc.price_stars > 0) {
+          const inv = await createStarsOrderAndInvoiceLink({
+            businessId: activeBizId,
+            buyerTelegramId: from.id,
+            orderType: 'service',
+            itemId: svc.id,
+            title: svc.name,
+            description: svc.description || svc.name,
+            amountStars: svc.price_stars,
+          });
+          extra.reply_markup = {
+            inline_keyboard: [[{ text: `Book / Pay ${svc.price_stars} Stars (${svc.name})`, url: inv.invoiceLink }]],
+          };
+        }
+      }
+      await sendMsg(msg.chat.id, result.reply, extra);
     }
     return;
   }

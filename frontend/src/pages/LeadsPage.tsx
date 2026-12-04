@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search, Send, Sparkles, UserCheck } from 'lucide-react';
+import { Search, Send, Sparkles, UserCheck, Bot } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 
 interface Lead {
@@ -33,6 +33,13 @@ export const LeadsPage: React.FC<{
   const [replyText, setReplyText] = useState('');
   const [simText, setSimText] = useState('');
   const [simLoading, setSimLoading] = useState(false);
+  const [simOutput, setSimOutput] = useState<{
+    reply: string;
+    customerIntent: string;
+    qualificationStatus: string;
+    leadSummary: string;
+    needsHumanEscalation: boolean;
+  } | null>(null);
 
   const loadLeads = () => {
     const params = new URLSearchParams();
@@ -76,6 +83,16 @@ export const LeadsPage: React.FC<{
     }
   };
 
+  const toggleTakeover = async (nextVal: boolean) => {
+    if (!selected) return;
+    await apiRequest(`/api/leads/${selected.lead.id}/takeover`, {
+      method: 'POST',
+      body: JSON.stringify({ humanTakeover: nextVal }),
+    });
+    notify(nextVal ? 'Human takeover enabled' : 'AI auto-reply resumed', 'info');
+    openLead(selected.lead.id);
+  };
+
   const sendTakeoverReply = async () => {
     if (!selected || !replyText.trim()) return;
     try {
@@ -84,7 +101,7 @@ export const LeadsPage: React.FC<{
         body: JSON.stringify({ humanTakeover: true, replyText }),
       });
       setReplyText('');
-      notify('Reply sent & human takeover enabled', 'success');
+      notify('Reply sent to customer via Telegram', 'success');
       openLead(selected.lead.id);
     } catch (e: unknown) {
       notify(e instanceof Error ? e.message : 'Failed to send reply', 'error');
@@ -96,15 +113,13 @@ export const LeadsPage: React.FC<{
     if (!simText.trim()) return;
     setSimLoading(true);
     try {
-      const res = await apiRequest<{ reply: string; leadSummary: string; qualificationStatus: string }>(
-        '/api/leads/simulate',
-        {
-          method: 'POST',
-          body: JSON.stringify({ customerName: 'Demo Prospect', messageText: simText }),
-        }
-      );
+      const res = await apiRequest<NonNullable<typeof simOutput>>('/api/leads/simulate', {
+        method: 'POST',
+        body: JSON.stringify({ customerName: 'Demo Prospect', messageText: simText }),
+      });
+      setSimOutput(res);
       setSimText('');
-      notify(`Lead captured (${res.qualificationStatus}): ${res.leadSummary}`, 'success');
+      notify(`Lead qualified (${res.qualificationStatus})`, 'success');
       loadLeads();
     } catch (e: unknown) {
       notify(e instanceof Error ? e.message : 'Simulation failed', 'error');
@@ -115,11 +130,11 @@ export const LeadsPage: React.FC<{
 
   return (
     <div className="stack">
-      <h2 style={{ margin: 0, fontSize: 22 }}>Leads & Qualification</h2>
+      <h2 className="page-title">Leads & Qualification</h2>
 
       <form onSubmit={runSimulator} className="card stack">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-          <Sparkles size={16} color="var(--primary)" /> Test Your AI Lead Qualification Engine
+          <Sparkles size={15} color="var(--primary)" /> Test AI Lead Qualification Engine
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <input
@@ -132,26 +147,31 @@ export const LeadsPage: React.FC<{
             {simLoading ? 'Qualifying...' : 'Simulate'}
           </button>
         </div>
+        {simOutput && (
+          <div className="subcard stack" style={{ gap: 6 }}>
+            <div className="row-between">
+              <span className="badge badge-primary">{simOutput.qualificationStatus}</span>
+              <span className="badge badge-warning">{simOutput.customerIntent}</span>
+            </div>
+            <div><strong>AI Reply:</strong> {simOutput.reply}</div>
+            <div className="muted"><strong>Lead Summary:</strong> {simOutput.leadSummary}</div>
+          </div>
+        )}
       </form>
 
       <div className="card row-between">
         <div style={{ display: 'flex', gap: 8, flex: 1, minWidth: 200 }}>
           <input
             className="input"
-            placeholder="Search leads by name or summary..."
+            placeholder="Search leads by name, inquiry, or summary..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
           <button className="btn btn-secondary" onClick={loadLeads}>
-            <Search size={15} />
+            <Search size={14} />
           </button>
         </div>
-        <select
-          className="select"
-          style={{ width: 170 }}
-          value={status}
-          onChange={(e) => setStatus(e.target.value)}
-        >
+        <select className="select" style={{ width: 170 }} value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="all">All Statuses</option>
           <option value="new">New</option>
           <option value="qualifying">Qualifying</option>
@@ -171,7 +191,10 @@ export const LeadsPage: React.FC<{
               <div
                 key={l.id}
                 className="card"
-                style={{ cursor: 'pointer' }}
+                style={{
+                  cursor: 'pointer',
+                  borderColor: selected?.lead.id === l.id ? 'var(--primary)' : undefined,
+                }}
                 onClick={() => openLead(l.id)}
               >
                 <div className="row-between">
@@ -193,19 +216,34 @@ export const LeadsPage: React.FC<{
         {selected && (
           <div className="card stack">
             <div className="row-between">
-              <h3 style={{ margin: 0 }}>{selected.lead.customer_name}</h3>
-              <span className="badge badge-success">{selected.lead.follow_up_status}</span>
+              <h3 className="section-title">{selected.lead.customer_name}</h3>
+              <button
+                className="btn btn-secondary"
+                onClick={() => toggleTakeover(!selected.conversation?.human_takeover)}
+              >
+                {selected.conversation?.human_takeover ? (
+                  <>
+                    <Bot size={14} /> Resume AI
+                  </>
+                ) : (
+                  <>
+                    <UserCheck size={14} /> Take Over
+                  </>
+                )}
+              </button>
             </div>
-            <div className="muted">
-              Telegram ID: {selected.lead.customer_telegram_id || 'N/A'} | Intent: {selected.lead.customer_intent}
+            <div className="muted tabular">
+              TG ID: {selected.lead.customer_telegram_id || 'N/A'} | Intent: {selected.lead.customer_intent}
             </div>
-            <div style={{ padding: 10, borderRadius: 10, background: 'var(--surface-2)', fontSize: 13.5 }}>
-              <strong>AI Summary:</strong> {selected.lead.ai_summary}
+            <div className="subcard">
+              <div className="label">AI Summary</div>
+              <div>{selected.lead.ai_summary || selected.lead.initial_inquiry}</div>
             </div>
 
             <div className="row-between">
               <select
                 className="select"
+                style={{ flex: 1 }}
                 value={selected.lead.qualification_status}
                 onChange={(e) => updateLead({ qualificationStatus: e.target.value })}
               >
@@ -218,6 +256,7 @@ export const LeadsPage: React.FC<{
               </select>
               <select
                 className="select"
+                style={{ flex: 1 }}
                 value={selected.lead.follow_up_status}
                 onChange={(e) => updateLead({ followUpStatus: e.target.value })}
               >
@@ -231,52 +270,28 @@ export const LeadsPage: React.FC<{
 
             <div>
               <label className="label">Creator Notes</label>
-              <textarea
-                className="textarea"
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-              />
-              <button
-                className="btn btn-secondary"
-                style={{ marginTop: 6 }}
-                onClick={() => updateLead({ creatorNotes: notes })}
-              >
+              <textarea className="textarea" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+              <button className="btn btn-secondary" style={{ marginTop: 6 }} onClick={() => updateLead({ creatorNotes: notes })}>
                 Save Notes
               </button>
             </div>
 
             <div>
-              <div className="row-between" style={{ marginBottom: 6 }}>
-                <span className="label" style={{ margin: 0 }}>Conversation</span>
-                {selected.conversation?.human_takeover && (
-                  <span className="badge badge-warning">
-                    <UserCheck size={12} /> Human Takeover Active
-                  </span>
-                )}
-              </div>
-              <div
-                style={{
-                  maxHeight: 200,
-                  overflowY: 'auto',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                  padding: 8,
-                  background: 'var(--surface-2)',
-                  borderRadius: 10,
-                }}
-              >
+              <div className="label">Conversation</div>
+              <div className="subcard stack" style={{ maxHeight: 200, overflowY: 'auto', gap: 6 }}>
                 {selected.messages.map((m) => (
                   <div key={m.id} style={{ fontSize: 13 }}>
-                    <strong>{m.sender_role}:</strong> {m.content}
+                    <strong style={{ color: m.sender_role === 'assistant' ? 'var(--primary)' : 'var(--text)' }}>
+                      {m.sender_role}:
+                    </strong>{' '}
+                    {m.content}
                   </div>
                 ))}
               </div>
               <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
                 <input
                   className="input"
-                  placeholder="Take over & reply directly..."
+                  placeholder="Reply directly to customer..."
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
                 />

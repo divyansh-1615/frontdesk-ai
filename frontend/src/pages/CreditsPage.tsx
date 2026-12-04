@@ -34,6 +34,7 @@ export const CreditsPage: React.FC<{
   const [model, setModel] = useState('gemini-2.5-flash');
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [byokEnabled, setByokEnabled] = useState(true);
 
   const load = () => {
     apiRequest<{ summary: typeof summary; packages: CreditPackage[]; transactions: typeof txs }>('/api/credits')
@@ -51,6 +52,7 @@ export const CreditsPage: React.FC<{
           setProvider(d.config.provider);
           setModel(d.config.model);
           setBaseUrl(d.config.base_url || '');
+          setByokEnabled(d.config.is_enabled);
         }
       })
       .catch(() => {});
@@ -80,6 +82,25 @@ export const CreditsPage: React.FC<{
     }
   };
 
+  const upgradeSubscription = async () => {
+    try {
+      const { invoiceLink } = await apiRequest<{ invoiceLink: string }>('/api/payments/invoice', {
+        method: 'POST',
+        body: JSON.stringify({ orderType: 'subscription', itemId: 'standard_monthly' }),
+      });
+      const tg = getTelegramWebApp();
+      if (tg && invoiceLink.includes('t.me/$')) {
+        tg.openInvoice(invoiceLink, (status) => {
+          notify(`Subscription status: ${status}`, status === 'paid' ? 'success' : 'info');
+        });
+      } else {
+        window.open(invoiceLink, '_blank');
+      }
+    } catch (e: unknown) {
+      notify(e instanceof Error ? e.message : 'Upgrade failed', 'error');
+    }
+  };
+
   const saveByok = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -90,11 +111,11 @@ export const CreditsPage: React.FC<{
           model,
           baseUrl,
           apiKey: apiKey || undefined,
-          isEnabled: true,
+          isEnabled: byokEnabled,
         }),
       });
       setApiKey('');
-      notify('BYOK key encrypted & saved!', 'success');
+      notify('BYOK configuration saved!', 'success');
       load();
     } catch (e: unknown) {
       notify(e instanceof Error ? e.message : 'Save failed', 'error');
@@ -125,28 +146,33 @@ export const CreditsPage: React.FC<{
 
   return (
     <div className="stack">
-      <h2 style={{ margin: 0, fontSize: 22 }}>AI Credits & BYOK</h2>
+      <div className="row-between">
+        <h2 className="page-title">AI Credits, BYOK & Plan</h2>
+        <button className="btn btn-secondary" onClick={upgradeSubscription}>
+          Subscribe Standard Plan (Stars)
+        </button>
+      </div>
 
       <div className="grid-stats">
         <div className="card">
-          <div className="muted">Available Credits</div>
-          <div style={{ fontSize: 28, fontWeight: 700, marginTop: 4 }}>{summary.balance}</div>
+          <div className="label">Available Credits</div>
+          <div className="tabular" style={{ fontSize: 28, fontWeight: 700 }}>{summary.balance}</div>
         </div>
         <div className="card">
-          <div className="muted">Monthly Allowance</div>
-          <div style={{ fontSize: 28, fontWeight: 700, marginTop: 4 }}>{summary.monthlyAllowance}</div>
+          <div className="label">Monthly Allowance</div>
+          <div className="tabular" style={{ fontSize: 28, fontWeight: 700 }}>{summary.monthlyAllowance}</div>
         </div>
         <div className="card">
-          <div className="muted">Lifetime Consumed</div>
-          <div style={{ fontSize: 28, fontWeight: 700, marginTop: 4 }}>{summary.lifetimeConsumed}</div>
+          <div className="label">Lifetime Consumed</div>
+          <div className="tabular" style={{ fontSize: 28, fontWeight: 700 }}>{summary.lifetimeConsumed}</div>
         </div>
       </div>
 
       <div className="grid-2">
         <form onSubmit={saveByok} className="card stack">
           <div className="row-between">
-            <h3 style={{ margin: 0, fontSize: 16 }}>
-              <Key size={16} /> Bring Your Own Key (BYOK)
+            <h3 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Key size={15} color="var(--primary)" /> Bring Your Own Key (BYOK)
             </h3>
             {byok && (
               <span className="badge badge-success">
@@ -155,7 +181,7 @@ export const CreditsPage: React.FC<{
             )}
           </div>
           <p className="muted" style={{ margin: 0 }}>
-            When BYOK is active, your encrypted provider key powers AI replies without consuming platform credits.
+            Encrypted with AES-256-GCM. When enabled, your provider key powers AI replies without consuming platform credits.
           </p>
           <div>
             <label className="label">Provider</label>
@@ -193,6 +219,10 @@ export const CreditsPage: React.FC<{
               onChange={(e) => setApiKey(e.target.value)}
             />
           </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+            <input type="checkbox" checked={byokEnabled} onChange={(e) => setByokEnabled(e.target.checked)} />
+            Enable BYOK for AI operations
+          </label>
           <div className="row-between">
             <div style={{ display: 'flex', gap: 6 }}>
               <button className="btn btn-primary" type="submit">Save Key</button>
@@ -200,28 +230,28 @@ export const CreditsPage: React.FC<{
             </div>
             {byok && (
               <button className="btn btn-danger" type="button" onClick={deleteByok}>
-                <Trash2 size={14} />
+                <Trash2 size={13} />
               </button>
             )}
           </div>
           {byok && (
-            <div className="muted">
+            <div className="muted tabular">
               BYOK Usage: {byok.usage_requests} requests | {byok.usage_tokens.toLocaleString()} tokens
             </div>
           )}
         </form>
 
         <div className="card stack">
-          <h3 style={{ margin: 0, fontSize: 16 }}>
-            <Zap size={16} /> Top Up AI Credits (Telegram Stars)
+          <h3 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Zap size={15} color="var(--primary)" /> Top Up AI Credits (Telegram Stars)
           </h3>
           {packages.map((p) => (
-            <div key={p.id} className="row-between" style={{ padding: 12, background: 'var(--surface-2)', borderRadius: 10 }}>
+            <div key={p.id} className="subcard row-between">
               <div>
                 <strong>{p.name}</strong>
-                <div className="muted">{p.credits.toLocaleString()} credits</div>
+                <div className="muted tabular">{p.credits.toLocaleString()} credits</div>
               </div>
-              <button className="btn btn-primary" onClick={() => buyPackage(p.id)}>
+              <button className="btn btn-primary tabular" onClick={() => buyPackage(p.id)}>
                 {p.stars} Stars
               </button>
             </div>
@@ -230,17 +260,17 @@ export const CreditsPage: React.FC<{
       </div>
 
       <div className="card stack">
-        <h3 style={{ margin: 0, fontSize: 16 }}>Credit Transaction History</h3>
+        <h3 className="section-title">Credit Transaction History</h3>
         {txs.length === 0 ? (
           <p className="muted">No credit transactions yet.</p>
         ) : (
           txs.map((t) => (
-            <div key={t.id} className="row-between" style={{ padding: 10, background: 'var(--surface-2)', borderRadius: 8 }}>
+            <div key={t.id} className="subcard row-between">
               <div>
                 <div style={{ fontWeight: 600, fontSize: 13.5 }}>{t.description}</div>
-                <div className="muted">{new Date(t.created_at).toLocaleString()}</div>
+                <div className="muted tabular">{new Date(t.created_at).toLocaleString()}</div>
               </div>
-              <span className={`badge ${t.amount >= 0 ? 'badge-success' : 'badge-warning'}`}>
+              <span className={`badge tabular ${t.amount >= 0 ? 'badge-success' : 'badge-warning'}`}>
                 {t.amount >= 0 ? `+${t.amount}` : t.amount}
               </span>
             </div>

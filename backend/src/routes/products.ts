@@ -25,7 +25,13 @@ export async function productsRoutes(app: FastifyInstance): Promise<void> {
       productType: z.enum(['pdf', 'guide', 'template', 'report', 'resource']).default('pdf'),
       priceStars: z.coerce.number().int().min(0).default(0),
       priceUsdCents: z.coerce.number().int().min(0).default(0),
-      externalUrl: z.string().max(1000).optional(),
+      externalUrl: z
+        .string()
+        .max(1000)
+        .refine((v) => v === '' || /^https?:\/\/.+/i.test(v), {
+          message: 'External URL must start with http:// or https://',
+        })
+        .optional(),
     });
     const parsed = schema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });

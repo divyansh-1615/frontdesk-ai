@@ -9,8 +9,7 @@ import {
   Zap,
   Settings,
   Shield,
-  Sun,
-  Moon,
+  ExternalLink,
 } from 'lucide-react';
 import { initTelegramSdk } from './lib/telegram';
 import { apiRequest, getAuthToken, setAuthToken } from './lib/api';
@@ -29,11 +28,11 @@ interface MeResponse {
   auth: { isAdmin: boolean };
   business: { slug: string; name: string } | null;
   botUsername: string;
+  onboardingCompleted: boolean;
 }
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState('overview');
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState('');
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -48,12 +47,7 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
-
-  useEffect(() => {
     const tg = initTelegramSdk();
-    setTheme(tg.colorScheme);
 
     const authenticate = async () => {
       try {
@@ -69,9 +63,7 @@ export const App: React.FC = () => {
           const profile = await apiRequest<MeResponse>('/api/auth/me');
           setMe(profile);
         } else {
-          setAuthError(
-            'Open this Mini App inside Telegram via your Frontdesk AI bot to authenticate securely.'
-          );
+          setAuthError('Open this Mini App inside @frontdeskerbot on Telegram to authenticate.');
         }
       } catch (err: unknown) {
         setAuthError(err instanceof Error ? err.message : 'Authentication failed');
@@ -85,9 +77,9 @@ export const App: React.FC = () => {
 
   if (!authReady) {
     return (
-      <div style={{ padding: 32, textAlign: 'center' }}>
-        <h2>Frontdesk AI</h2>
-        <p className="muted">Verifying Telegram Mini App session...</p>
+      <div style={{ padding: 48, textAlign: 'center' }}>
+        <h2 className="page-title">Frontdesk AI</h2>
+        <p className="muted">Verifying Telegram session...</p>
       </div>
     );
   }
@@ -96,11 +88,23 @@ export const App: React.FC = () => {
     return (
       <div style={{ maxWidth: 460, margin: '60px auto', padding: 20 }}>
         <div className="card stack">
-          <h2 style={{ margin: 0 }}>Frontdesk AI</h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 10, height: 10, borderRadius: 99, background: 'var(--primary)' }} />
+            <h2 className="page-title">Frontdesk AI</h2>
+          </div>
           <p className="muted" style={{ margin: 0 }}>
             {authError || 'Please launch this dashboard from your Telegram bot.'}
           </p>
-          <div style={{ padding: 12, background: 'var(--surface-2)', borderRadius: 10, fontSize: 13 }}>
+          <a
+            href="https://t.me/frontdeskerbot"
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-primary"
+            style={{ textDecoration: 'none' }}
+          >
+            Open @frontdeskerbot in Telegram <ExternalLink size={14} />
+          </a>
+          <div className="subcard" style={{ fontSize: 13 }}>
             <strong>0% commission. Keep 100% of what you earn.</strong>
             <div className="muted" style={{ marginTop: 4 }}>
               First 100 creators receive permanent FREE access to the core platform.
@@ -130,19 +134,12 @@ export const App: React.FC = () => {
       <ToastContainer toasts={toasts} />
 
       <aside className="sidebar">
-        <div className="row-between" style={{ padding: '0 8px 14px' }}>
-          <div>
-            <div style={{ fontWeight: 800, fontSize: 16 }}>Frontdesk AI</div>
-            <div className="muted" style={{ fontSize: 11.5 }}>{me.business?.name}</div>
+        <div style={{ padding: '4px 8px 16px', borderBottom: '1px solid var(--border)', marginBottom: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ width: 9, height: 9, borderRadius: 99, background: 'var(--primary)' }} />
+            <span style={{ fontWeight: 800, fontSize: 15, letterSpacing: '-0.02em' }}>Frontdesk AI</span>
           </div>
-          <button
-            className="btn btn-secondary"
-            style={{ padding: 6 }}
-            onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-            aria-label="Toggle theme"
-          >
-            {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
-          </button>
+          <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>{me.business?.name}</div>
         </div>
 
         {navItems.map((item) => {
@@ -153,16 +150,24 @@ export const App: React.FC = () => {
               className={`nav-btn ${tab === item.id ? 'active' : ''}`}
               onClick={() => setTab(item.id)}
             >
-              <Icon size={17} /> {item.label}
+              <Icon size={16} /> {item.label}
             </button>
           );
         })}
       </aside>
 
       <main className="main-content">
-        {tab === 'overview' && <OverviewPage frontDeskLink={frontDeskLink} onNavigate={setTab} notify={notify} />}
+        {tab === 'overview' && (
+          <OverviewPage
+            frontDeskLink={frontDeskLink}
+            onboardingCompleted={me.onboardingCompleted}
+            onOnboardingDone={() => setMe({ ...me, onboardingCompleted: true })}
+            onNavigate={setTab}
+            notify={notify}
+          />
+        )}
         {tab === 'leads' && <LeadsPage notify={notify} />}
-        {tab === 'services' && <ServicesPage notify={notify} />}
+        {tab === 'services' && <ServicesPage botUsername={me.botUsername} notify={notify} />}
         {tab === 'ai' && <AiAssistantPage notify={notify} />}
         {tab === 'bookings' && <BookingsPage notify={notify} />}
         {tab === 'payments' && <PaymentsPage notify={notify} />}
@@ -193,7 +198,7 @@ export const App: React.FC = () => {
                 padding: '4px 6px',
               }}
             >
-              <Icon size={18} />
+              <Icon size={17} />
               <span>{item.label}</span>
             </button>
           );

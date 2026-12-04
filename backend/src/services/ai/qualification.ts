@@ -217,6 +217,19 @@ STRICT RULES:
       ? parsed.matchedServiceId
       : null;
 
+  const fallbackCatalog =
+    servicesRes.rows.length > 0
+      ? `\n\nHere are our available services:\n${servicesRes.rows
+          .slice(0, 5)
+          .map(
+            (s) =>
+              `• ${s.name}${s.price_stars > 0 ? ` — ${s.price_stars} ⭐` : ' — Free'}${
+                s.requires_booking ? ' (Booking)' : ''
+              }`
+          )
+          .join('\n')}`
+      : '';
+
   const finalOutput: AiStructuredOutput = parsed
     ? {
         reply: parsed.reply || biz.welcome_message,
@@ -231,11 +244,11 @@ STRICT RULES:
         offerBooking: Boolean(parsed.offerBooking),
       }
     : {
-        reply: `Thanks for reaching out to ${biz.name}! I've logged your inquiry and notified the creator. You can also browse available services or book a slot using the buttons below.`,
+        reply: `Thanks for reaching out to ${biz.name}! I've logged your inquiry and notified the creator.${fallbackCatalog}\n\nYou can also browse services or book a slot using the buttons below.`,
         customerIntent: 'general_inquiry',
         qualificationStatus: 'qualifying',
         matchedServiceId: servicesRes.rows[0]?.id ?? null,
-        leadSummary: `Customer inquired: "${messageText.slice(0, 180)}". (Captured via fallback while AI key/credits unavailable.)`,
+        leadSummary: `Customer inquired: "${messageText.slice(0, 180)}". (Captured via deterministic fallback while AI key/credits unavailable.)`,
         needsHumanEscalation: true,
         escalationReason: 'AI unavailable or out of credits',
         offerBooking: servicesRes.rows.some((s) => s.requires_booking),

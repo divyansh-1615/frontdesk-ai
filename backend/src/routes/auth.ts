@@ -2,7 +2,12 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { query } from '../db/pool.js';
-import { validateTelegramInitData, signSessionToken } from '../utils/crypto.js';
+import {
+  validateTelegramInitData,
+  validateTelegramWidgetAuth,
+  TelegramWidgetUser,
+  signSessionToken,
+} from '../utils/crypto.js';
 import { registerOrGetCreator, getFoundingProgramStatus } from '../services/founding.js';
 import { getCreditSummary } from '../services/credits.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -55,6 +60,35 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       foundingProgram: founding,
       credits,
     };
+  });
+
+  app.post('/api/auth/telegram-widget', async (request, reply) => {
+    const widgetData = request.body as TelegramWidgetUser;
+    if (!validateTelegramWidgetAuth(widgetData, env.TELEGRAM_BOT_TOKEN)) {
+      return reply.code(401).send({ error: 'Invalid or expired Telegram Login Widget payload' });
+    }
+
+    const ctx = await registerOrGetCreator({
+      telegramId: widgetData.id,
+      firstName: widgetData.first_name,
+      lastName: widgetData.last_name,
+      username: widgetData.username,
+    });
+
+    const token = signSessionToken({
+      userId: ctx.userId,
+      creatorId: ctx.creatorId,
+      businessId: ctx.businessId,
+      telegramId: ctx.telegramId,
+      isAdmin: ctx.isAdmin,
+    });
+
+    const [founding, credits] = await Promise.all([
+      getFoundingProgramStatus(),
+      getCreditSummary(ctx.creatorId),
+    ]);
+
+    return { token, creator: ctx, foundingProgram: founding, credits };
   });
 
   app.get('/api/auth/me', { preHandler: [requireAuth] }, async (request) => {

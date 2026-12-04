@@ -119,6 +119,41 @@ export function validateTelegramInitData(
   }
 }
 
+export interface TelegramWidgetUser {
+  id: number;
+  first_name: string;
+  last_name?: string;
+  username?: string;
+  photo_url?: string;
+  auth_date: number;
+  hash: string;
+}
+
+/**
+ * Validates Telegram Login Widget payload using SHA256(botToken) as HMAC key.
+ */
+export function validateTelegramWidgetAuth(
+  data: TelegramWidgetUser,
+  botToken: string,
+  maxAgeSeconds = 86400
+): boolean {
+  if (!data || !data.hash || !data.id || !botToken) return false;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!data.auth_date || nowSec - data.auth_date > maxAgeSeconds) return false;
+
+  const entries = Object.entries(data)
+    .filter(([k, v]) => k !== 'hash' && v !== undefined && v !== null && v !== '')
+    .sort(([a], [b]) => a.localeCompare(b));
+  const dataCheckString = entries.map(([k, v]) => `${k}=${v}`).join('\n');
+
+  const secretKey = crypto.createHash('sha256').update(botToken).digest();
+  const calculatedHash = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+
+  const hashBuf = Buffer.from(data.hash, 'hex');
+  const calcBuf = Buffer.from(calculatedHash, 'hex');
+  return hashBuf.length === calcBuf.length && crypto.timingSafeEqual(hashBuf, calcBuf);
+}
+
 export interface SessionPayload {
   userId: string;
   creatorId: string;
