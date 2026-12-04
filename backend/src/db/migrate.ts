@@ -1,9 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { pool } from './pool.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = path.resolve(__dirname, '../../migrations');
 
 export async function runMigrations(): Promise<void> {
@@ -46,7 +44,7 @@ export async function runMigrations(): Promise<void> {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (require.main === module) {
   runMigrations()
     .then(() => {
       console.log('[migrate] Complete');

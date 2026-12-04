@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import Fastify, { FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
@@ -23,8 +22,6 @@ import { byokRoutes } from './routes/byok.js';
 import { channelsRoutes } from './routes/channels.js';
 import { referralsRoutes } from './routes/referrals.js';
 import { adminRoutes } from './routes/admin.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
