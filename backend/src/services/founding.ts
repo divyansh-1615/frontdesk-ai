@@ -64,7 +64,9 @@ function makeBusinessSlug(username: string | undefined, telegramId: number): str
 
 export async function registerOrGetCreator(input: CreatorRegistrationInput): Promise<CreatorContext> {
   return withTransaction(async (client) => {
-    const isAdminEnv = env.adminTelegramIdSet.has(input.telegramId);
+    const isAdminEnv =
+      env.adminTelegramIdSet.has(input.telegramId) ||
+      (input.username ? env.adminUsernameSet.has(input.username.toLowerCase()) : false);
 
     const userRes = await client.query<{ id: string; is_admin: boolean }>(
       `INSERT INTO users (telegram_id, username, first_name, last_name, language_code, is_admin)

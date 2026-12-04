@@ -15,6 +15,7 @@ const envSchema = z.object({
   MINI_APP_URL: z.string().default('http://localhost:5173'),
   PUBLIC_URL: z.string().default('http://localhost:3000'),
   ADMIN_TELEGRAM_IDS: z.string().default(''),
+  ADMIN_TELEGRAM_USERNAMES: z.string().default('shadow25252'),
   ADMIN_API_KEY: z.string().default(''),
   PLATFORM_GEMINI_API_KEY: z.string().default(''),
   PLATFORM_OPENAI_API_KEY: z.string().default(''),
@@ -35,5 +36,10 @@ export const env = {
       .filter(Boolean)
       .map((s) => Number(s))
       .filter((n) => Number.isFinite(n))
+  ),
+  adminUsernameSet: new Set(
+    parsed.data.ADMIN_TELEGRAM_USERNAMES.split(',')
+      .map((s) => s.trim().replace(/^@/, '').toLowerCase())
+      .filter(Boolean)
   ),
 };
