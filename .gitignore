@@ -27,3 +27,5 @@ logs/
 .vscode/
 .idea/
 coverage/
+.vercel
+.env*

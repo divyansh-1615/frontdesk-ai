@@ -87,3 +87,22 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   return app;
 }
+
+// Vercel Serverless entrypoint support
+let serverlessHandler: ((req: any, res: any) => Promise<void>) | null = null;
+export default async function handler(req: any, res: any) {
+  if (!serverlessHandler) {
+    const { runMigrations } = await import('./db/migrate.js');
+    try {
+      await runMigrations();
+    } catch (err) {
+      console.warn('[vercel] Migration warning:', err);
+    }
+    const app = await buildApp();
+    await app.ready();
+    serverlessHandler = async (rq, rs) => {
+      app.server.emit('request', rq, rs);
+    };
+  }
+  return serverlessHandler(req, res);
+}
