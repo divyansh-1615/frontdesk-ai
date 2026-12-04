@@ -6,7 +6,7 @@ dotenv.config();
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(3000),
-  DATABASE_URL: z.string().default('postgresql://postgres:postgres@localhost:5432/frontdesk_ai'),
+  DATABASE_URL: z.string().default(process.env.POSTGRES_URL || 'postgresql://postgres:postgres@localhost:5432/frontdesk_ai'),
   JWT_SECRET: z.string().min(16).default('dev-jwt-secret-change-in-production-32chars'),
   ENCRYPTION_KEY: z.string().min(32).default('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'),
   TELEGRAM_BOT_TOKEN: z.string().default(''),
@@ -19,7 +19,7 @@ const envSchema = z.object({
   ADMIN_API_KEY: z.string().default(''),
   PLATFORM_GEMINI_API_KEY: z.string().default(''),
   PLATFORM_OPENAI_API_KEY: z.string().default(''),
-  UPLOAD_DIR: z.string().default('./uploads'),
+  UPLOAD_DIR: z.string().default(process.env.VERCEL ? '/tmp/uploads' : './uploads'),
 });
 
 const parsed = envSchema.safeParse(process.env);
