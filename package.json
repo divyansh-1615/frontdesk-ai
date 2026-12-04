@@ -2,8 +2,11 @@
   "name": "frontdesk-ai",
   "version": "1.0.0",
   "private": true,
-  "type": "module",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
   "scripts": {
-    "build": "npm --prefix frontend install && npm --prefix frontend run build && npm --prefix backend install && npm --prefix backend run build"
+    "build": "npm --prefix frontend run build && npm --prefix backend run build"
   }
 }
