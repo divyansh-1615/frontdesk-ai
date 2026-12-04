@@ -1,8 +1,11 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pool } from './pool.js';
 
-const MIGRATIONS_DIR = path.resolve(__dirname, '../../migrations');
+const MIGRATIONS_DIR = fsSync.existsSync(path.resolve(__dirname, '../../migrations'))
+  ? path.resolve(__dirname, '../../migrations')
+  : path.resolve(process.cwd(), 'backend/migrations');
 
 export async function runMigrations(): Promise<void> {
   const client = await pool.connect();
